@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Track Waste Picker - Cleanify</title>
+    <link rel="stylesheet" href="./static/User.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        #map { height: 420px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); margin: 20px 0; z-index: 1; }
+        .tracker-card { background: white; border-radius: 16px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); margin-bottom: 16px; }
+        .info-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 12px; }
+        .info-item { background: #f9f9f9; border-radius: 12px; padding: 14px; text-align: center; }
+        .info-item .val { font-size: 1.2rem; font-weight: 700; color: #1a7f44; }
+        .info-item .lbl { font-size: 11px; color: #888; margin-top: 4px; }
+        .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 16px; border-radius: 20px; font-size: 13px; font-weight: 600; }
+        .badge-active   { background: #e8f5e9; color: #2e7d32; }
+        .badge-inactive { background: #f5f5f5; color: #888; }
+        .live-dot { display: inline-block; width: 8px; height: 8px; background: #27ae60; border-radius: 50%; animation: blink 1s infinite; }
+        @keyframes blink { 0%,100%{opacity:1;} 50%{opacity:0.3;} }
+        .offline-banner { background: #fff3cd; border: 1px solid #ffc107; border-radius: 12px; padding: 16px; text-align: center; color: #856404; font-size: 14px; display: none; }
+    </style>
+</head>
+<body>
+    <nav>
+        <h2>🌿 CLEANIFY</h2>
+        <ul>
+            <li><a href='./user.html'>Home</a></li>
+            <li><a href='./report.html'>Report Issue</a></li>
+            <li><a href='./ai.html'>AI Classifier</a></li>
+            <li><a href='./eco.html'>Eco Store</a></li>
+            <li><a href='./reward.html'>Rewards</a></li>
+            <li><button onclick="logout()" style="background:none;border:1px solid rgba(255,255,255,0.4);color:white;padding:6px 14px;border-radius:8px;cursor:pointer;font-size:13px;">🚪 Logout</button></li>
+        </ul>
+    </nav>
+
+    <div class="container" style="max-width:860px;">
+        <h2 style="color:#1a7f44;margin-bottom:6px;">🚛 Live Waste Picker Tracking</h2>
+        <p style="color:#888;margin-bottom:16px;font-size:14px;">
+            <span class="live-dot" id="liveDot" style="display:none;"></span>
+            <span id="liveLabel">Checking tracker status...</span>
+        </p>
+
+        <!-- Offline banner -->
+        <div class="offline-banner" id="offlineBanner">
+            📴 Waste picker is not currently sharing their location. Check back later or contact your municipality.
+        </div>
+
+        <!-- Status card -->
+        <div class="tracker-card" id="statusCard" style="display:none;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+                <div>
+                    <span class="status-badge badge-active" id="statusBadge">🚛 Waste Picker is Live</span>
+                    <p style="margin-top:8px;font-size:14px;color:#555;">Location updates every 10 seconds</p>
+                </div>
+                <div style="text-align:right;">
+                    <div style="font-size:12px;color:#888;">Last updated</div>
+                    <div id="lastUpdate" style="font-size:14px;font-weight:600;color:#1a7f44;">—</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Map -->
+        <div id="map"></div>
+
+        <!-- Coords info -->
+        <div class="tracker-card" id="coordsCard" style="display:none;">
+            <div class="info-grid">
+                <div class="info-item">
+                    <div class="val" id="dispLat">—</div>
+                    <div class="lbl">Latitude</div>
+                </div>
+                <div class="info-item">
+                    <div class="val" id="dispLng">—</div>
+                    <div class="lbl">Longitude</div>
+                </div>
+                <div class="info-item">
+                    <div class="val" id="dispDist">—</div>
+                    <div class="lbl">Distance from you</div>
+                </div>
+                <div class="info-item">
+                    <div class="val" id="dispEta">—</div>
+                    <div class="lbl">Est. Arrival</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Schedule info -->
+        <div class="tracker-card">
+            <h3 style="color:#1a7f44;margin-bottom:14px;">📅 Pickup Schedule</h3>
+            <div class="info-grid">
+                <div class="info-item"><div class="val" id="schedDays">—</div><div class="lbl">Pickup Days</div></div>
+                <div class="info-item"><div class="val" id="nextPickup">—</div><div class="lbl">Next Pickup</div></div>
+                <div class="info-item"><div class="val">8 AM</div><div class="lbl">Pickup Time</div></div>
+                <div class="info-item"><div class="val" id="userArea">—</div><div class="lbl">Your Area</div></div>
+            </div>
+        </div>
+    </div>
+
+    <footer><p>© 2026 Swachhta Platform | Built for a Clean India 🇮🇳</p></footer>
+
+    <script>
+        const API = 'https://cleanify-6yh1.onrender.com';
+        function getToken() { return localStorage.getItem('cleanify_token'); }
+        function logout() {
+            fetch(`${API}/api/auth/logout`,{method:'POST',headers:{'Authorization':'Bearer '+getToken()}});
+            localStorage.clear(); window.location.href='./index.html';
+        }
+        if (!getToken()) { window.location.href = './index.html'; }
+
+        // Init Leaflet map centered on India
+        const map = L.map('map').setView([12.9716, 77.5946], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        // Icons
+        const truckIcon = L.divIcon({
+            html: '<div style="font-size:34px;filter:drop-shadow(2px 4px 6px rgba(0,0,0,0.4));">🚛</div>',
+            className: '', iconSize: [40,40], iconAnchor: [20,20]
+        });
+        const homeIcon = L.divIcon({
+            html: '<div style="font-size:28px;">🏠</div>',
+            className: '', iconSize: [32,32], iconAnchor: [16,16]
+        });
+
+        let truckMarker = null;
+        let homeMarker  = null;
+        let userCoords  = null;
+        let pollInterval = null;
+
+        // Get user's own location
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(pos => {
+                userCoords = [pos.coords.latitude, pos.coords.longitude];
+                if (!homeMarker) {
+                    homeMarker = L.marker(userCoords, {icon: homeIcon})
+                        .addTo(map).bindPopup('🏠 Your Location');
+                }
+            });
+        }
+
+        // Calculate distance in km between two coords
+        function getDistanceKm(lat1, lng1, lat2, lng2) {
+            const R = 6371;
+            const dLat = (lat2-lat1) * Math.PI/180;
+            const dLng = (lng2-lng1) * Math.PI/180;
+            const a = Math.sin(dLat/2)**2 +
+                      Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) *
+                      Math.sin(dLng/2)**2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        async function pollLocation() {
+            try {
+                const res = await fetch(`${API}/api/tracking/location`, {
+                    headers: {'Authorization': 'Bearer ' + getToken()}
+                });
+                if (res.status === 401) { window.location.href='./index.html'; return; }
+                const data = await res.json();
+
+                if (!data.is_active) {
+                    // Tracker offline
+                    document.getElementById('offlineBanner').style.display = 'block';
+                    document.getElementById('statusCard').style.display    = 'none';
+                    document.getElementById('coordsCard').style.display    = 'none';
+                    document.getElementById('liveDot').style.display       = 'none';
+                    document.getElementById('liveLabel').textContent       = 'Waste picker is not currently active';
+                    return;
+                }
+
+                // Tracker is live
+                const lat = data.latitude;
+                const lng = data.longitude;
+
+                document.getElementById('offlineBanner').style.display = 'none';
+                document.getElementById('statusCard').style.display    = 'block';
+                document.getElementById('coordsCard').style.display    = 'block';
+                document.getElementById('liveDot').style.display       = 'inline-block';
+                document.getElementById('liveLabel').textContent       = 'Live — updating every 10 seconds';
+                document.getElementById('lastUpdate').textContent      = new Date(data.updated_at).toLocaleTimeString('en-IN');
+                document.getElementById('dispLat').textContent         = lat.toFixed(5);
+                document.getElementById('dispLng').textContent         = lng.toFixed(5);
+
+                // Distance & ETA
+                if (userCoords) {
+                    const dist = getDistanceKm(userCoords[0], userCoords[1], lat, lng);
+                    document.getElementById('dispDist').textContent = dist < 1
+                        ? `${Math.round(dist*1000)} m`
+                        : `${dist.toFixed(1)} km`;
+                    // Assume truck moves at ~15 km/h in city
+                    const etaMins = Math.round((dist / 15) * 60);
+                    document.getElementById('dispEta').textContent = etaMins < 1 ? 'Now!' : `~${etaMins} min`;
+                }
+
+                // Move truck marker
+                if (!truckMarker) {
+                    truckMarker = L.marker([lat, lng], {icon: truckIcon})
+                        .addTo(map)
+                        .bindPopup('🚛 Waste Picker — Live Location')
+                        .openPopup();
+                    map.setView([lat, lng], 15);
+                } else {
+                    truckMarker.setLatLng([lat, lng]);
+                }
+
+                // Draw line between truck and user
+                if (userCoords && window._routeLine) {
+                    map.removeLayer(window._routeLine);
+                }
+                if (userCoords) {
+                    window._routeLine = L.polyline([[lat,lng], userCoords], {
+                        color: '#1a7f44', weight: 3, dashArray: '8,8', opacity: 0.7
+                    }).addTo(map);
+                }
+
+            } catch(err) {
+                console.error('Tracking poll error:', err);
+            }
+        }
+
+        async function loadSchedule() {
+            try {
+                const res = await fetch(`${API}/api/schedule`, {
+                    headers: {'Authorization': 'Bearer ' + getToken()}
+                });
+                const data = await res.json();
+                document.getElementById('schedDays').textContent  = data.schedule_days.slice(0,2).map(d=>d.substring(0,3)).join(', ');
+                document.getElementById('nextPickup').textContent = data.next_pickup;
+                document.getElementById('userArea').textContent   = data.area;
+            } catch(e) {}
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            loadSchedule();
+            pollLocation();                            // immediate first call
+            pollInterval = setInterval(pollLocation, 10000); // then every 10s
+        });
+
+        window.addEventListener('beforeunload', () => {
+            if (pollInterval) clearInterval(pollInterval);
+        });
+    </script>
+</body>
+</html>
