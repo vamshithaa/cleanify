@@ -1,4 +1,4 @@
-# 🌿 Swachtha — Full Stack Backend
+# 🌿 Cleanify — Full Stack Backend
 
 A complete Flask backend for the Swachtha civic cleanliness portal with AI-powered waste classification.
 
